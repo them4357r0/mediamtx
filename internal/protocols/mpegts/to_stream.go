@@ -70,12 +70,15 @@ func ToStream(
 				}},
 			}
 
-			r.OnDataH264(track, func(pts int64, _ int64, au [][]byte) error {
+			r.OnDataH264(track, func(pts int64, dts int64, au [][]byte) error {
+				offset, hasDTS := sourceDTSOffset(pts, dts)
 				pts = td.Decode(pts)
 
 				(*subStream).WriteUnit(medi, medi.Formats[0], &unit.Unit{
-					PTS:     pts, // no conversion is needed since clock rate is 90khz in both MPEG-TS and RTSP
-					Payload: unit.PayloadH264(au),
+					PTS:          pts, // no conversion is needed since clock rate is 90khz in both MPEG-TS and RTSP
+					PTSDTSOffset: offset,
+					HasDTS:       hasDTS,
+					Payload:      unit.PayloadH264(au),
 				})
 				return nil
 			})
@@ -104,12 +107,15 @@ func ToStream(
 				Formats: []format.Format{&format.MPEG1Video{}},
 			}
 
-			r.OnDataMPEG1Video(track, func(pts int64, frame []byte) error {
+			r.OnDataMPEG1Video2(track, func(pts int64, dts int64, frame []byte) error {
+				offset, hasDTS := sourceDTSOffset(pts, dts)
 				pts = td.Decode(pts)
 
 				(*subStream).WriteUnit(medi, medi.Formats[0], &unit.Unit{
-					PTS:     pts, // no conversion is needed since clock rate is 90khz in both MPEG-TS and RTSP
-					Payload: unit.PayloadMPEG1Video(frame),
+					PTS:          pts, // no conversion is needed since clock rate is 90khz in both MPEG-TS and RTSP
+					PTSDTSOffset: offset,
+					HasDTS:       hasDTS,
+					Payload:      unit.PayloadMPEG1Video(frame),
 				})
 				return nil
 			})

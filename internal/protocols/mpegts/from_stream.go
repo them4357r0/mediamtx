@@ -135,7 +135,7 @@ func FromStream(
 			case *format.H264: //nolint:dupl
 				track := &mcmpegts.Track{Codec: &tscodecs.H264{}}
 
-				var dtsExtractor *h264.DTSExtractor
+				var dtsProvider *h264DTS
 
 				addTrack(
 					media,
@@ -148,15 +148,14 @@ func FromStream(
 
 						idrPresent := h264.IsRandomAccess(u.Payload.(unit.PayloadH264))
 
-						if dtsExtractor == nil {
+						if dtsProvider == nil {
 							if !idrPresent {
 								return nil
 							}
-							dtsExtractor = &h264.DTSExtractor{}
-							dtsExtractor.Initialize()
+							dtsProvider = &h264DTS{}
 						}
 
-						dts, err := dtsExtractor.Extract(u.Payload.(unit.PayloadH264), u.PTS)
+						dts, err := dtsProvider.process(u)
 						if err != nil {
 							return err
 						}
@@ -209,8 +208,7 @@ func FromStream(
 			case *format.MPEG1Video:
 				track := &mcmpegts.Track{Codec: &tscodecs.MPEG1Video{}}
 
-				firstReceived := false
-				var lastPTS int64
+				var sourceDTS monotonicDTS
 
 				addTrack(
 					media,
@@ -221,17 +219,19 @@ func FromStream(
 							return nil
 						}
 
-						if !firstReceived {
-							firstReceived = true
-						} else if u.PTS < lastPTS {
-							return fmt.Errorf("MPEG-1/2 Video streams with B-frames are not supported (yet)")
+						dts, err := sourceDTS.process(u)
+						if err != nil {
+							if !u.HasDTS {
+								return fmt.Errorf("MPEG-1/2 Video streams with B-frames are not supported (yet)")
+							}
+							return err
 						}
-						lastPTS = u.PTS
 
 						sconn.SetWriteDeadline(time.Now().Add(writeTimeout))
-						err := (*w).WriteMPEG1Video(
+						err = (*w).WriteMPEG1Video2(
 							track,
 							u.PTS, // no conversion is needed since clock rate is 90khz in both MPEG-TS and RTSP
+							dts,
 							u.Payload.(unit.PayloadMPEG1Video))
 						if err != nil {
 							return err
