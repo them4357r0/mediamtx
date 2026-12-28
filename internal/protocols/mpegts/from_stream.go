@@ -222,7 +222,8 @@ func FromStream(
 						dts, err := sourceDTS.process(u)
 						if err != nil {
 							if !u.HasDTS {
-								return fmt.Errorf("MPEG-1/2 Video streams with B-frames are not supported (yet)")
+								return fmt.Errorf("MPEG-1/2 Video stream with reordered pictures and without usable DTS: "+
+									"the source DTS is missing, greater than PTS or more than 10s before it: %w", err)
 							}
 							return err
 						}

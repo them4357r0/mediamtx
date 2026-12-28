@@ -67,8 +67,12 @@ func TestH264DTSInterlaced(t *testing.T) {
 		require.Equal(t, v[2], dts)
 	}
 
-	// a source DTS that goes backwards is ignored while PTS keeps increasing
+	// a source DTS that goes backwards is replaced by the previous one
 	dts, err := d.process(h264Unit(18000, 18000, true, []byte{0x41, 0x9a}))
+	require.NoError(t, err)
+	require.Equal(t, int64(9000), dts)
+
+	dts, err = d.process(h264Unit(18000, 0, true, []byte{0x41, 0x9a}))
 	require.NoError(t, err)
 	require.Equal(t, int64(18000), dts)
 
@@ -82,6 +86,54 @@ func TestH264DTSInterlacedWithoutSourceDTS(t *testing.T) {
 	dts, err := d.process(h264Unit(90000, 45000, false, testInterlacedSPS, []byte{0x65, 0x88}))
 	require.NoError(t, err)
 	require.Equal(t, int64(90000), dts)
+}
+
+// one unusable source DTS on a P picture does not close the reader at the following B picture.
+func TestH264DTSOneUnusableDTS(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		offset int64
+		has    bool
+	}{
+		{"backwards", 18000, true},
+		{"rejected", 0, false},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			d := &h264DTS{}
+			_, err := d.process(h264Unit(3600, 3600, true, testInterlacedSPS, []byte{0x65, 0x88}))
+			require.NoError(t, err)
+			_, err = d.process(h264Unit(10800, 7200, true, []byte{0x41, 0x9a}))
+			require.NoError(t, err)
+
+			// P picture with an unusable DTS
+			dts, err := d.process(h264Unit(21600, ca.offset, ca.has, []byte{0x41, 0x9a}))
+			require.NoError(t, err)
+			require.Equal(t, int64(3600), dts)
+
+			// B picture presented before it
+			dts, err = d.process(h264Unit(14400, 7200, true, []byte{0x41, 0x9a}))
+			require.NoError(t, err)
+			require.Equal(t, int64(7200), dts)
+		})
+	}
+}
+
+// DTS does not freeze when a publisher stops sending usable DTS.
+func TestMonotonicDTSLongUnusableRun(t *testing.T) {
+	m := &monotonicDTS{}
+	_, err := m.process(h264Unit(3600, 3600, true))
+	require.NoError(t, err)
+
+	var prev int64
+	for i := int64(2); i < 1000; i++ { // 40 seconds at 25 fps
+		pts := i * 3600
+		dts, err := m.process(h264Unit(pts, 0, false))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, dts, prev)
+		require.LessOrEqual(t, pts-dts, int64(maxPTSDTSOffset))
+		prev = dts
+	}
+	require.Greater(t, prev, int64(30*90000))
 }
 
 func TestH264DTSProgressiveUsesExtractor(t *testing.T) {

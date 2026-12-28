@@ -23,20 +23,36 @@ func sourceDTSOffset(pts int64, dts int64) (int64, bool) {
 }
 
 // monotonicDTS provides DTS values that never go backwards.
+//
+// The first values can be negative, since timestamps are relative to the first PTS of the stream
+// and a DTS precedes its PTS; on the MPEG-TS wire they appear just below 2^33.
 type monotonicDTS struct {
-	filled bool
-	prev   int64
+	filled     bool
+	seenSource bool
+	prev       int64
 }
 
-// process returns the DTS of the source. A source DTS that is missing or goes backwards is
-// ignored and PTS is used in its place, as it was before source DTS were carried; therefore a
-// stream with broken DTS and increasing PTS is still readable.
+// process returns the DTS of the source. When it is missing or goes backwards, the previous DTS is
+// repeated if PTS allows it: raising the DTS to the PTS would make a following reordered picture
+// unreadable. The repetition ends when PTS is more than maxPTSDTSOffset ahead, so that DTS and PCR
+// do not freeze with a publisher that stops sending usable DTS. Without any source DTS, PTS is used,
+// as before source DTS were carried.
+// An error is returned only if PTS goes back behind the previous DTS.
 func (m *monotonicDTS) process(u *unit.Unit) (int64, error) {
 	dts := u.PTS
+	usable := false
+
 	if u.HasDTS {
+		m.seenSource = true
+
 		if source := u.PTS - u.PTSDTSOffset; !m.filled || source >= m.prev {
 			dts = source
+			usable = true
 		}
+	}
+
+	if !usable && m.filled && m.seenSource && m.prev <= u.PTS && u.PTS-m.prev <= maxPTSDTSOffset {
+		dts = m.prev
 	}
 
 	if m.filled && dts < m.prev {
