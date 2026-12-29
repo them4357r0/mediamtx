@@ -17,16 +17,23 @@ import (
 const maxParameterSetSize = 16 * 1024
 
 // updateParameterSet tells whether a parameter set must replace the current one, and returns a copy of it.
-func updateParameterSet(current []byte, nalu []byte) ([]byte, bool) {
-	if len(nalu) > maxParameterSetSize || bytes.Equal(nalu, current) {
+// oversized is set when the parameter set is ignored because of its size.
+func updateParameterSet(current []byte, nalu []byte, oversized *bool) ([]byte, bool) {
+	if len(nalu) > maxParameterSetSize {
+		*oversized = true
+		return current, false
+	}
+	if bytes.Equal(nalu, current) {
 		return current, false
 	}
 	return bytes.Clone(nalu), true
 }
 
-type formatUpdater func(outFormat format.Format, payload unit.Payload, updateOutDesc func(func()))
+// a formatUpdater returns true when it has ignored an oversized parameter set.
+type formatUpdater func(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) bool
 
-func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) {
+func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) bool {
+	oversized := false
 	formatH265 := outFormat.(*format.H265)
 	au := payload.(unit.PayloadH265)
 
@@ -38,19 +45,19 @@ func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutD
 
 		switch typ {
 		case h265.NALUType_VPS_NUT:
-			if v, ok := updateParameterSet(formatH265.VPS, nalu); ok {
+			if v, ok := updateParameterSet(formatH265.VPS, nalu, &oversized); ok {
 				vps = v
 				update = true
 			}
 
 		case h265.NALUType_SPS_NUT:
-			if v, ok := updateParameterSet(formatH265.SPS, nalu); ok {
+			if v, ok := updateParameterSet(formatH265.SPS, nalu, &oversized); ok {
 				sps = v
 				update = true
 			}
 
 		case h265.NALUType_PPS_NUT:
-			if v, ok := updateParameterSet(formatH265.PPS, nalu); ok {
+			if v, ok := updateParameterSet(formatH265.PPS, nalu, &oversized); ok {
 				pps = v
 				update = true
 			}
@@ -64,9 +71,12 @@ func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutD
 			formatH265.PPS = pps
 		})
 	}
+
+	return oversized
 }
 
-func formatUpdaterH264(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) {
+func formatUpdaterH264(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) bool {
+	oversized := false
 	formatH264 := outFormat.(*format.H264)
 	au := payload.(unit.PayloadH264)
 
@@ -78,13 +88,13 @@ func formatUpdaterH264(outFormat format.Format, payload unit.Payload, updateOutD
 
 		switch typ {
 		case h264.NALUTypeSPS:
-			if v, ok := updateParameterSet(sps, nalu); ok {
+			if v, ok := updateParameterSet(sps, nalu, &oversized); ok {
 				sps = v
 				update = true
 			}
 
 		case h264.NALUTypePPS:
-			if v, ok := updateParameterSet(pps, nalu); ok {
+			if v, ok := updateParameterSet(pps, nalu, &oversized); ok {
 				pps = v
 				update = true
 			}
@@ -97,23 +107,28 @@ func formatUpdaterH264(outFormat format.Format, payload unit.Payload, updateOutD
 			formatH264.PPS = pps
 		})
 	}
+
+	return oversized
 }
 
-func formatUpdaterMPEG4Video(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) {
+func formatUpdaterMPEG4Video(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) bool {
+	oversized := false
 	formatMPEG4Video := outFormat.(*format.MPEG4Video)
 	frame := payload.(unit.PayloadMPEG4Video)
 
 	if bytes.HasPrefix(frame, []byte{0, 0, 1, byte(mpeg4video.VisualObjectSequenceStartCode)}) {
 		end := bytes.Index(frame[4:], []byte{0, 0, 1, byte(mpeg4video.GroupOfVOPStartCode)})
 		if end < 0 {
-			return
+			return false
 		}
-		if conf, ok := updateParameterSet(formatMPEG4Video.Config, frame[:end+4]); ok {
+		if conf, ok := updateParameterSet(formatMPEG4Video.Config, frame[:end+4], &oversized); ok {
 			updateOutDesc(func() {
 				formatMPEG4Video.Config = conf
 			})
 		}
 	}
+
+	return oversized
 }
 
 func newFormatUpdater(outFormat format.Format) formatUpdater {
@@ -128,7 +143,8 @@ func newFormatUpdater(outFormat format.Format) formatUpdater {
 		return formatUpdaterMPEG4Video
 
 	default:
-		return formatUpdater(func(_ format.Format, _ unit.Payload, _ func(func())) {
+		return formatUpdater(func(_ format.Format, _ unit.Payload, _ func(func())) bool {
+			return false
 		})
 	}
 }

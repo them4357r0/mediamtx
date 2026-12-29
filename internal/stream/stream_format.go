@@ -54,11 +54,13 @@ type streamFormat struct {
 	forceRemux    bool
 	ptsOffset     int64
 	formatUpdater formatUpdater
-	unitRemuxer   unitRemuxer
-	rtpEncoder    rtpEncoder
-	rtpTimeOffset uint32
-	ntpEstimator  *ntpestimator.Estimator
-	onDatas       map[*Reader]OnDataFunc
+	// whether the warning about oversized parameter sets has been logged
+	oversizedLogged bool
+	unitRemuxer     unitRemuxer
+	rtpEncoder      rtpEncoder
+	rtpTimeOffset   uint32
+	ntpEstimator    *ntpestimator.Estimator
+	onDatas         map[*Reader]OnDataFunc
 }
 
 func (sf *streamFormat) initialize() error {

@@ -143,7 +143,12 @@ func (ssf *subStreamFormat) writeUnitInner(u *unit.Unit) error {
 	}
 
 	if !u.NilPayload() {
-		ssf.streamFormat.formatUpdater(ssf.streamFormat.outFormat, u.Payload, ssf.streamFormat.updateOutDesc)
+		oversized := ssf.streamFormat.formatUpdater(ssf.streamFormat.outFormat, u.Payload, ssf.streamFormat.updateOutDesc)
+		if oversized && !ssf.streamFormat.oversizedLogged {
+			ssf.streamFormat.oversizedLogged = true
+			ssf.streamFormat.parent.Log(logger.Warn, "ignoring %s parameters larger than %d bytes",
+				ssf.streamFormat.outFormat.Codec(), maxParameterSetSize)
+		}
 
 		u.Payload = ssf.streamFormat.unitRemuxer(ssf.streamFormat.outFormat, u.Payload)
 
