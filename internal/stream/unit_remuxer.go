@@ -16,15 +16,20 @@ import (
 // payload is assumed to be non-nil and to be of the same type as the format.
 type unitRemuxer func(format.Format, unit.Payload) unit.Payload
 
+func skipAV1OBU(obu []byte) bool {
+	typ := av1.OBUType((obu[0] >> 3) & 0b1111)
+
+	return typ == av1.OBUTypeTemporalDelimiter || typ == av1.OBUTypePadding ||
+		(typ == av1.OBUTypeSequenceHeader && len(obu) > maxParameterSetSize)
+}
+
 func unitRemuxerAV1(_ format.Format, payload unit.Payload) unit.Payload {
 	tu := payload.(unit.PayloadAV1)
 
 	n := 0
 
 	for _, obu := range tu {
-		typ := av1.OBUType((obu[0] >> 3) & 0b1111)
-
-		if typ == av1.OBUTypeTemporalDelimiter || typ == av1.OBUTypePadding {
+		if skipAV1OBU(obu) {
 			continue
 		}
 		n++
@@ -40,8 +45,13 @@ func unitRemuxerAV1(_ format.Format, payload unit.Payload) unit.Payload {
 	for _, obu := range tu {
 		typ := av1.OBUType((obu[0] >> 3) & 0b1111)
 
-		if typ == av1.OBUTypeTemporalDelimiter || typ == av1.OBUTypePadding {
+		if skipAV1OBU(obu) {
 			continue
+		}
+
+		// outputs keep the sequence header: give them a copy, not a slice of the temporal unit
+		if typ == av1.OBUTypeSequenceHeader {
+			obu = bytes.Clone(obu)
 		}
 
 		filteredTU[i] = obu

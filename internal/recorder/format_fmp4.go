@@ -77,6 +77,9 @@ var (
 	}
 )
 
+// maximum size of a MPEG-1/2 video configuration that is kept.
+const maxParameterSetSize = 16 * 1024
+
 func mpeg1audioChannelCount(cm mpeg1audio.ChannelMode) int {
 	switch cm {
 	case mpeg1audio.ChannelModeStereo,
@@ -507,7 +510,8 @@ func (f *formatFMP4) initialize() bool {
 								config2 := u.Payload.(unit.PayloadMPEG4Video)[:end+4]
 
 								if !bytes.Equal(codec.Config, config2) {
-									codec.Config = config2
+									// a copy, in order not to keep the whole frame in memory
+									codec.Config = bytes.Clone(config2)
 									f.updateCodecParams()
 								}
 							}
@@ -557,8 +561,9 @@ func (f *formatFMP4) initialize() bool {
 							if end >= 0 {
 								config := u.Payload.(unit.PayloadMPEG1Video)[:end+4]
 
-								if !bytes.Equal(codec.Config, config) {
-									codec.Config = config
+								// larger configurations are not real ones
+								if len(config) <= maxParameterSetSize && !bytes.Equal(codec.Config, config) {
+									codec.Config = bytes.Clone(config)
 									f.updateCodecParams()
 								}
 							}

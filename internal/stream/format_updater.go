@@ -11,6 +11,19 @@ import (
 	"github.com/bluenviron/mediamtx/internal/unit"
 )
 
+// maximum size of the parameter sets and of the codec configurations that are kept. Real ones are
+// shorter than 1 KiB. Larger ones are ignored, and the kept ones are copies, since a slice of a unit
+// keeps the whole unit in memory.
+const maxParameterSetSize = 16 * 1024
+
+// updateParameterSet tells whether a parameter set must replace the current one, and returns a copy of it.
+func updateParameterSet(current []byte, nalu []byte) ([]byte, bool) {
+	if len(nalu) > maxParameterSetSize || bytes.Equal(nalu, current) {
+		return current, false
+	}
+	return bytes.Clone(nalu), true
+}
+
 type formatUpdater func(outFormat format.Format, payload unit.Payload, updateOutDesc func(func()))
 
 func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutDesc func(func())) {
@@ -25,20 +38,20 @@ func formatUpdaterH265(outFormat format.Format, payload unit.Payload, updateOutD
 
 		switch typ {
 		case h265.NALUType_VPS_NUT:
-			if !bytes.Equal(nalu, formatH265.VPS) {
-				vps = nalu
+			if v, ok := updateParameterSet(formatH265.VPS, nalu); ok {
+				vps = v
 				update = true
 			}
 
 		case h265.NALUType_SPS_NUT:
-			if !bytes.Equal(nalu, formatH265.SPS) {
-				sps = nalu
+			if v, ok := updateParameterSet(formatH265.SPS, nalu); ok {
+				sps = v
 				update = true
 			}
 
 		case h265.NALUType_PPS_NUT:
-			if !bytes.Equal(nalu, formatH265.PPS) {
-				pps = nalu
+			if v, ok := updateParameterSet(formatH265.PPS, nalu); ok {
+				pps = v
 				update = true
 			}
 		}
@@ -65,14 +78,14 @@ func formatUpdaterH264(outFormat format.Format, payload unit.Payload, updateOutD
 
 		switch typ {
 		case h264.NALUTypeSPS:
-			if !bytes.Equal(nalu, sps) {
-				sps = nalu
+			if v, ok := updateParameterSet(sps, nalu); ok {
+				sps = v
 				update = true
 			}
 
 		case h264.NALUTypePPS:
-			if !bytes.Equal(nalu, pps) {
-				pps = nalu
+			if v, ok := updateParameterSet(pps, nalu); ok {
+				pps = v
 				update = true
 			}
 		}
@@ -95,9 +108,7 @@ func formatUpdaterMPEG4Video(outFormat format.Format, payload unit.Payload, upda
 		if end < 0 {
 			return
 		}
-		conf := frame[:end+4]
-
-		if !bytes.Equal(conf, formatMPEG4Video.Config) {
+		if conf, ok := updateParameterSet(formatMPEG4Video.Config, frame[:end+4]); ok {
 			updateOutDesc(func() {
 				formatMPEG4Video.Config = conf
 			})
