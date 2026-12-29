@@ -147,6 +147,15 @@ func (e *rtpEncoderKLV) encode(payload unit.Payload) ([]*rtp.Packet, error) {
 	return (*rtpklv.Encoder)(e).Encode(payload.(unit.PayloadKLV))
 }
 
+// the LPCM encoder (also used for G711) divides by zero when not even one sample fits into a packet.
+// Both values come from the publisher.
+func checkSampleSize(bitDepth int, channelCount int, rtpMaxPayloadSize int) error {
+	if channelCount > rtpMaxPayloadSize*8/bitDepth {
+		return fmt.Errorf("a sample of %d channels does not fit into a RTP packet", channelCount)
+	}
+	return nil
+}
+
 type rtpEncoderEmpty struct{}
 
 func (e *rtpEncoderEmpty) init() error {
@@ -349,6 +358,10 @@ func newRTPEncoder(
 		return (*rtpEncoderAC3)(wrapped), nil
 
 	case *format.G711:
+		if err := checkSampleSize(8, forma.ChannelCount, rtpMaxPayloadSize); err != nil {
+			return nil, err
+		}
+
 		wrapped := &rtplpcm.Encoder{
 			PayloadMaxSize:        rtpMaxPayloadSize,
 			PayloadType:           forma.PayloadType(),
@@ -365,6 +378,10 @@ func newRTPEncoder(
 		return (*rtpEncoderG711)(wrapped), nil
 
 	case *format.LPCM:
+		if err := checkSampleSize(forma.BitDepth, forma.ChannelCount, rtpMaxPayloadSize); err != nil {
+			return nil, err
+		}
+
 		wrapped := &rtplpcm.Encoder{
 			PayloadMaxSize:        rtpMaxPayloadSize,
 			PayloadType:           forma.PayloadTyp,
